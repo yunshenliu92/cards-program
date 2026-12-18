@@ -32,12 +32,13 @@
   },
   "compileType": "game",
   "libVersion": "3.5.5",
-  "appid": "touristappid",
+  "appid": "wxaba33a8beb90431e",
   "projectname": "玩聚拾趣",
   "condition": {},
   "editorSetting": {
     "tabIndent": "insertSpaces",
     "tabSize": 2
   },
-  "simulatorPluginLibVersion": {}
+  "simulatorPluginLibVersion": {},
+  "isGameTourist": false
 }
