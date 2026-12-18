@@ -32,8 +32,10 @@ function boot() {
       else { ui.deckInfo = '保留 4 张 K · 四K最大 · 三K不能吃四炸'; ui.deckPill = 'blue'; }
     }
 
-    const state = activeDdz ? ddzMod.ddz : kbao.state;
+    let state = activeDdz ? ddzMod.ddz : kbao.state;
     if (!state.players || !state.players.length) { render(); return; }
+    // 换牌动画期间：按动画进度显示换牌前 / 换牌中 / 换牌后的手牌（规则状态不变）
+    if (!activeDdz && swapAnim) state = swapViewState(state);
 
     const opts = {
       mode: activeDdz ? 'ddz' : 'kbao',
@@ -145,6 +147,7 @@ function boot() {
     }
     if (!s.lastPlay) {
       const p = s.players[s.currentTurnId];
+      if (s.currentTurnId === 0) return [{ meta: [T('轮到你领出 · 点选手牌，再点「出牌」')] }];
       return [{ meta: [T('新一轮领出 · 等待【' + (p ? p.name : '') + '】出牌')] }];
     }
     const lp = s.players[s.lastPlay.playerId];
@@ -213,6 +216,7 @@ function boot() {
   }
 
   function buildActions(activeDdz) {
+    if (!activeDdz && swapAnim && (ui.screen === 'table' || ui.screen === 'rules')) return { actions: [], waitText: '换牌动画中…' };
     if (ui.screen !== 'table' && ui.screen !== 'swap' && ui.screen !== 'rules' && ui.screen !== 'count') return { actions: [], waitText: '' };
     if (activeDdz) {
       const d = ddzMod.ddz;
@@ -277,9 +281,17 @@ function boot() {
 
   // ---------------- 结算与积分 ----------------
   function onGameOver(payload) {
-    ui.result = Object.assign({}, payload, { scoreNote: '正在记下积分…' });
-    ui.screen = 'result';
+    const shown = Object.assign({}, payload, { scoreNote: '正在记下积分…' });
     scorePosted = false;
+    if (payload.mode === 'kbao' && swapAnim) {
+      // 换牌动画还在播：先留在牌桌，动画结束后再弹出结算
+      pendingResult = { payload: shown, delta: payload.delta, roundKey: payload.roundKey };
+      ui.screen = 'table';
+      paint();
+      return;
+    }
+    ui.result = shown;
+    ui.screen = 'result';
     paint();
     postScore(payload.delta, payload.roundKey);
   }
@@ -304,7 +316,102 @@ function boot() {
     });
   }
 
-  kbao.setHooks({ toast: showToast, render: paint, gameOver: onGameOver });
+  // ---------------- 换牌动画 ----------------
+  // 时间轴（毫秒）：飞到中间 -> 停一下 -> 两排对换 -> 停一下 -> 各自拿牌
+  const SWAP_T = { flyIn: 750, swapStart: 1250, swapEnd: 2050, flyOut: 2500, end: 3300 };
+  let swapAnim = null;
+  let swapAnimSeq = 0;
+  const raf = (typeof requestAnimationFrame === 'function') ? requestAnimationFrame : (cb => setTimeout(() => cb(Date.now()), 16));
+
+  function swapViewState(state) {
+    const A = swapAnim;
+    if (!A || A.roundKey !== state.roundKey) return state;
+    const t = Date.now() - A.start;
+    const players = state.players.map(p => {
+      let hand;
+      if (t >= SWAP_T.end) hand = A.after[p.id];
+      else if (t < 60) hand = A.before[p.id];
+      else {
+        hand = (A.before[p.id] || p.hand).slice();
+        // 飞出去的牌先从手里拿走
+        if (p.id === A.takerId) hand = hand.filter(c => c.id !== A.outCard.id);
+        if (p.id === A.ownerId) hand = hand.filter(c => c.id !== A.inCard.id);
+        // 牌飞到手后，换成换牌后的手牌
+        if (t >= SWAP_T.end - 60) {
+          if (p.id === A.ownerId || p.id === A.takerId) hand = A.after[p.id];
+        }
+      }
+      return Object.assign({}, p, { hand: hand || p.hand });
+    });
+    return Object.assign({}, state, { players });
+  }
+
+  function cancelSwapAnim() {
+    swapAnimSeq++;
+    if (swapAnim) { swapAnim = null; ui.swapAnim = null; }
+  }
+
+  function startSwapAnim(info, done) {
+    cancelSwapAnim();
+    const seq = swapAnimSeq;
+    const s = kbao.state;
+    const nameOf = id => id === 0 ? '你' : (s.players[id] ? s.players[id].name : '');
+    // 起点：确认换牌时牌桌（换牌弹窗底下）还画着换牌前的手牌
+    const handCards = ui._handCards || [];
+    const findCard = id => { const c = handCards.find(h => h.id === id); return c ? { x: c.x, y: c.y } : null; };
+    const A = {
+      takerId: info.takerId, ownerId: info.ownerId,
+      outCard: info.outCard, inCard: info.inCard,
+      before: info.before, after: info.after,
+      takerName: nameOf(info.takerId), ownerName: nameOf(info.ownerId),
+      outStart: info.takerId === 0 ? findCard(info.outCard.id) : null,
+      inStart: info.ownerId === 0 ? findCard(info.inCard.id) : null,
+      recvStart: null,
+      roundKey: s.roundKey,
+      start: Date.now(),
+      T: SWAP_T
+    };
+    swapAnim = A;
+    ui.swapAnim = A;
+    // 关掉换牌弹窗，动画期间显示牌桌；若这一换直接结算，也先看完动画再出结算
+    if (ui.screen === 'swap' || ui.screen === 'result') ui.screen = 'table';
+    ui.result = ui.screen === 'table' ? null : ui.result;
+    paint();
+    let finished = false;
+    const finish = () => {
+      if (finished) return;
+      finished = true;
+      if (seq !== swapAnimSeq) return;
+      swapAnim = null;
+      ui.swapAnim = null;
+      done();
+      // 动画结束后若这一局已结算，再显示结算页
+      if (pendingResult && s.phase === 'GAMEOVER' && s.players.length) {
+        ui.result = pendingResult.payload;
+        ui.screen = 'result';
+        const pr = pendingResult; pendingResult = null;
+        paint();
+        postScore(pr.delta, pr.roundKey);
+        return;
+      }
+      pendingResult = null;
+      paint();
+    };
+    (function frame() {
+      if (seq !== swapAnimSeq || swapAnim !== A) return;
+      if (!s.players.length || s.roundKey !== A.roundKey) { swapAnim = null; ui.swapAnim = null; return; }
+      // 记录自己收到的牌落点：飞到自己手牌区
+      paint();
+      if (Date.now() - A.start >= SWAP_T.end) { finish(); return; }
+      raf(frame);
+    })();
+    // 兜底：动画帧不跑时也要结束，避免牌桌一直停住
+    setTimeout(finish, SWAP_T.end + 1500);
+  }
+
+  let pendingResult = null;
+
+  kbao.setHooks({ toast: showToast, render: paint, gameOver: onGameOver, swapAnim: startSwapAnim });
   ddzMod.setHooks({ toast: showToast, render: paint, gameOver: onGameOver });
 
   // ---------------- 横屏 / 竖屏 ----------------
@@ -399,6 +506,138 @@ function boot() {
     }
   }
 
+  function applyName(name) {
+    ui.authName = name;
+    kbao.state.authName = name;
+    ddzMod.ddz.authName = name;
+    paint();
+  }
+
+  function saveName(name, source) {
+    return api('/api/nickname', { name: name, source: source || 'custom' }).then(function (res) {
+      if (res && res.name) applyName(res.name);
+      return res;
+    });
+  }
+
+  function cleanWxNick(nick) {
+    nick = String(nick || '').trim();
+    if (!nick || nick === '微信用户') return '';
+    return nick;
+  }
+
+  // 已授权过就直接取微信昵称；没授权过时，小游戏只能靠用户点一次授权按钮
+  function readWxNickIfAuthorized() {
+    return new Promise(function (resolve) {
+      if (typeof wx.getSetting !== 'function' || typeof wx.getUserInfo !== 'function') { resolve(''); return; }
+      wx.getSetting({
+        success(res) {
+          if (!(res.authSetting && res.authSetting['scope.userInfo'])) { resolve(''); return; }
+          wx.getUserInfo({
+            success(r) { resolve(cleanWxNick(r.userInfo && r.userInfo.nickName)); },
+            fail() { resolve(''); }
+          });
+        },
+        fail() { resolve(''); }
+      });
+    });
+  }
+
+  let wxNickButton = null;
+  function destroyWxNickButton() {
+    if (wxNickButton) { try { wxNickButton.destroy(); } catch (e) {} wxNickButton = null; }
+  }
+
+  function askWxNickByButton() {
+    return new Promise(function (resolve) {
+      if (typeof wx.createUserInfoButton !== 'function') { resolve(''); return; }
+      let sys = {};
+      try { sys = wx.getSystemInfoSync() || {}; } catch (e) { sys = {}; }
+      const W = sys.windowWidth || 375, H = sys.windowHeight || 667;
+      const w = 200, h = 44;
+      destroyWxNickButton();
+      try {
+        wxNickButton = wx.createUserInfoButton({
+          type: 'text',
+          text: '授权使用微信名',
+          style: {
+            left: Math.round((W - w) / 2),
+            top: Math.round(H * 0.62),
+            width: w,
+            height: h,
+            lineHeight: h,
+            backgroundColor: '#f5c542',
+            color: '#3b2a05',
+            textAlign: 'center',
+            fontSize: 16,
+            borderRadius: 8
+          }
+        });
+      } catch (e) { wxNickButton = null; resolve(''); return; }
+      showToast('点「授权使用微信名」，或稍后再说', 2600);
+      const timer = setTimeout(function () { destroyWxNickButton(); resolve(''); }, 20000);
+      wxNickButton.onTap(function (res) {
+        clearTimeout(timer);
+        destroyWxNickButton();
+        resolve(cleanWxNick(res && res.userInfo && res.userInfo.nickName));
+      });
+    });
+  }
+
+  async function useWxNick() {
+    let nick = await readWxNickIfAuthorized();
+    if (!nick) nick = await askWxNickByButton();
+    if (!nick) {
+      showToast('没拿到微信名，先用「' + (ui.authName || '玩家') + '」', 2200);
+      return;
+    }
+    try {
+      await saveName(nick, 'wechat');
+      showToast('已使用微信名「' + nick + '」', 1800);
+    } catch (err) {
+      showToast((err && err.message) || '名字没保存上', 1800);
+    }
+  }
+
+  function askName() {
+    if (typeof wx.showModal !== 'function') return;
+    wx.showModal({
+      title: '给自己起个名字',
+      editable: true,
+      placeholderText: '2 到 12 个字，不填就用微信名',
+      confirmText: '保存',
+      cancelText: '用微信名',
+      success(res) {
+        const typed = String((res && res.content) || '').trim();
+        if (res && res.confirm && typed) {
+          if (typed.length < 2 || typed.length > 12) {
+            showToast('名字用 2 到 12 个字', 1600);
+            setTimeout(askName, 400);
+            return;
+          }
+          saveName(typed, 'custom').then(function () {
+            showToast('名字已保存：' + typed, 1600);
+          }).catch(function (err) {
+            showToast((err && err.message) || '名字没保存上', 1800);
+          });
+          return;
+        }
+        useWxNick();
+      },
+      fail() {}
+    });
+  }
+
+  function maybeAskName(data) {
+    const name = (data && data.name) || '';
+    if (!/^玩家\d+$/.test(name)) return;
+    let asked = '';
+    try { asked = wx.getStorageSync('joygather_name_asked') || ''; } catch (e) { asked = ''; }
+    if (asked === name) return;
+    try { wx.setStorageSync('joygather_name_asked', name); } catch (e) {}
+    setTimeout(askName, 350);
+  }
+
   function onLoggedIn(data) {
     ui.authName = data.name;
     ui.points = data.points;
@@ -407,9 +646,12 @@ function boot() {
     ddzMod.ddz.authName = data.name;
     ui.screen = 'lobby';
     paint();
+    maybeAskName(data);
   }
 
   function startKbao() {
+    cancelSwapAnim();
+    pendingResult = null;
     ddzMod.ddzStop();
     clearTimeout(kbao.state.turnTimer);
     kbao.state.playerCount = ui.pendingCount;
@@ -435,6 +677,8 @@ function boot() {
   }
 
   function backLobby() {
+    cancelSwapAnim();
+    pendingResult = null;
     ddzMod.ddzStop();
     clearTimeout(kbao.state.turnTimer);
     kbao.state.phase = 'CHARGE';
@@ -447,6 +691,18 @@ function boot() {
 
   async function onTap(hit) {
     if (!hit) return;
+    if (hit.type === 'disabled') {
+      if (hit.id === 'play') {
+        const activeDdz = ddzMod.ddz.active;
+        const me = activeDdz ? ddzMod.ddz.players[0] : kbao.state.players[0];
+        const set = activeDdz ? ddzMod.ddz.selectedCardIds : kbao.state.selectedCardIds;
+        const chosen = me ? me.hand.filter(c => set.has(c.id)) : [];
+        if (!chosen.length) showToast('先点一下手牌，选中后再点「出牌」', 1600);
+        else if (!activeDdz) showToast(kbao.describeBadSelection(chosen), 1800);
+        else showToast('这组牌现在出不了', 1600);
+      }
+      return;
+    }
     if (hit.type === 'zone') {
       if (hit.id.indexOf('swapOut_') === 0) { ui.swapOutId = hit.id.slice(8); ui.swapInId = null; paint(); return; }
       if (hit.id.indexOf('swapIn_') === 0) { ui.swapInId = hit.id.slice(7); paint(); return; }
@@ -467,6 +723,8 @@ function boot() {
 
     if (id === 'wxLogin') return doWxLogin(true);
     if (id === 'logout') {
+      cancelSwapAnim();
+      pendingResult = null;
       api('/api/logout', {}).catch(function () {});
       clearCookie();
       ddzMod.ddzStop();
@@ -483,7 +741,7 @@ function boot() {
     if (id === 'orient') { toggleOrientation(); return; }
     if (id === 'viewCount' || id === 'viewOpen') { kbao.state.viewMode = id === 'viewOpen' ? 'OPEN' : 'COUNT'; paint(); return; }
     if (id === 'playKbao') { ui.countFromTable = false; ui.screen = 'count'; paint(); return; }
-    if (id === 'playDdz') { startDdz(); return; }
+    if (id === 'playDdz') { cancelSwapAnim(); pendingResult = null; startDdz(); return; }
     if (id.indexOf('count_') === 0) {
       const n = parseInt(id.slice(6), 10);
       if (n !== 7) { ui.pendingCount = n; paint(); }
@@ -499,6 +757,8 @@ function boot() {
     if (id === 'backLobby' || id === 'lobby' || id === 'toLobby') return backLobby();
     if (id === 'pickCount') { ui.countFromTable = true; ui.pendingCount = kbao.state.playerCount || ui.pendingCount; ui.screen = 'count'; paint(); return; }
     if (id === 'restart') {
+      cancelSwapAnim();
+      pendingResult = null;
       ui.result = null;
       ui.screen = 'table';
       if (ddzMod.ddz.active) ddzMod.ddzStartRound(true);
@@ -510,6 +770,8 @@ function boot() {
     if (id === 'rules') { ui.rulesScroll = 0; ui.rulesFrom = ui.screen; ui.screen = 'rules'; paint(); return; }
     if (id === 'closeRules') { ui.screen = ui.result ? 'result' : 'table'; paint(); return; }
     if (id === 'again') {
+      cancelSwapAnim();
+      pendingResult = null;
       if (ddzMod.ddz.active) ddzMod.ddzStartRound(false);
       else kbao.startNewRound(false);
       ui.result = null;
@@ -526,7 +788,13 @@ function boot() {
     if (id === 'swapCancel') { ui.screen = 'table'; paint(); return; }
     if (id === 'swapConfirm') {
       const ok = kbao.confirmSwapCard(ui.swapOutId, ui.swapInId);
-      if (ok) { ui.screen = 'table'; paint(); }
+      if (ok) {
+        // 确认后先在牌桌上播换牌动画（startSwapAnim 会关掉换牌弹窗）。
+        // 你是最后一个叫牌的人且只有你换牌要牌时，这一换会直接结算；结算页等动画播完再弹出，
+        // 不能在动画之后再切回牌桌，否则结算被盖掉，看起来像卡住、出不了牌。
+        if (ui.screen === 'swap') ui.screen = 'table';
+        paint();
+      }
       else showToast('换牌无效', 1200);
       return;
     }
@@ -551,9 +819,18 @@ function boot() {
   // 按住从左往右滑可连续选牌（同网页）；规则弹窗可上下拖动
   let slideVisited = null;
   let rulesDrag = null;
+  let lastTouchAt = 0;
+  let lastTouchX = 0;
+  let lastTouchY = 0;
   wx.onTouchStart(function (e) {
     const t = e.touches && e.touches[0];
     if (!t) return;
+    // 同一次点击如果被重复派发，会把刚选中的牌又取消掉，看起来就像点不中
+    const now = Date.now();
+    if (now - lastTouchAt < 80 && Math.abs(t.clientX - lastTouchX) < 6 && Math.abs(t.clientY - lastTouchY) < 6) return;
+    lastTouchAt = now;
+    lastTouchX = t.clientX;
+    lastTouchY = t.clientY;
     const hit = hitTest(t.clientX, t.clientY);
     if (ui.screen === 'rules' && hit && hit.type === 'zone' && hit.id === 'rulesBody') {
       rulesDrag = { y: view.toLogical(t.clientX, t.clientY).y, s: ui.rulesScroll };

@@ -898,12 +898,28 @@ function createUI(canvas) {
 
     // 先画后排人物，再画中央牌，再画前排人物，最后名牌
     seats.filter(st => st.sn <= 0.45).forEach(st => drawFigure(L, st));
-    drawCenter(L, cl);
+    // 换牌动画期间不画中央提示，免得压住中间对换的两张牌
+    if (!(ui.swapAnim && opts.mode !== 'ddz')) drawCenter(L, cl);
     seats.filter(st => st.sn > 0.45).forEach(st => drawFigure(L, st));
     seats.forEach(st => drawPlate(L, st.info, st.pm, st.plate.x, st.plate.y));
 
+    ui._seatAnchors = {};
+    seats.forEach(st => { ui._seatAnchors[st.id] = { x: st.fig.x + st.fig.w / 2, y: st.fig.y + st.fig.h * 0.45 }; });
+
     // 底部玩家区
     drawBottom(L, B, stateLike, opts);
+    // 自己的位置：手牌中间
+    const mine = ui.cardsLayout;
+    if (mine.length) {
+      const x0 = Math.min.apply(null, mine.map(c => c.x)), x1 = Math.max.apply(null, mine.map(c => c.x + c.w));
+      ui._seatAnchors[0] = { x: (x0 + x1) / 2, y: mine[0].y + mine[0].h / 2 };
+      ui._handCards = mine.map(c => ({ id: c.id, x: c.x + c.w / 2, y: c.y + c.h / 2 }));
+    } else {
+      ui._seatAnchors[0] = { x: B.x + B.w / 2, y: B.cardY + B.ch / 2 };
+      ui._handCards = [];
+    }
+    ui.tableGeomInfo = { cx: g.cx, cy: g.felt ? g.felt.cy : g.cy, feltBottom: g.felt ? g.felt.cy + g.felt.ry : g.cy + g.ry, ry: g.ry, anchors: ui._seatAnchors, areaTop, plates: seats.map(st => st.plate).concat(seats.map(st => st.fig)), hintTop: B.hintTop, viewMode: opts.viewMode };
+    if (ui.swapAnim && opts.mode !== 'ddz') drawSwapAnim(L);
     // 顶部栏最后画，保证在最上层
     drawTopBar(L, opts);
   }
@@ -1255,7 +1271,7 @@ function createUI(canvas) {
     const iw = f.w - pad * 2;
     const para = [
       { t: '规则：不可换任何 ' }, { t: 'K', weight: 700, color: '#fff' }, { t: '；选出 1 张手中牌后，只能换' }, { t: '其他玩家手里', weight: 700, color: '#fff' },
-      { t: '、你手上没有、且' }, { t: '不同点数', weight: 700, color: '#fff' }, { t: '的牌。换到谁的牌，谁就少掉这张，并多拿到你给出的那张。' }
+      { t: '、你手上没有、且' }, { t: '不同点数', weight: 700, color: '#fff' }, { t: '的牌。换到谁的牌，谁就少掉这张，并多拿到你给出的那张。本局别人已经要过的那张牌不能再要，同点数不同花色可以要。' }
     ];
     const outCard = me.hand.find(c => c.id === ui.swapOutId);
     const cands = outCard ? kbao.getAvailableSwapInCards(me, outCard) : [];
@@ -1335,7 +1351,7 @@ function createUI(canvas) {
     [{ h: '定制牌组' }, '：54张牌去掉大小王、A、2、3、8，剩余 36 张牌（4~7、9~10、J、Q、K）。'],
     [{ h: '开局选人数' }, '：2 到 9 人，', { b: '7 人不能开' }, '。', { b: '3、6、9 人' }, '抽走 1 张 K，只剩 3 张 K，', { b: '三 K 最大，可吃任意四张炸' }, '。其他人数保留 4 张 K，', { b: '四 K 最大，三 K 不能吃四张炸' }, '。牌数不能整除时，有人会多 1 张。'],
     [{ h: '先问冲' }, '：第 1 局由抓到 ', { h: '红心4 (♥4)' }, ' 的人先表态，之后由上一局独打方先表态。发牌后按顺序轮流问冲或不冲。', { b: '前面有人冲，后面就不能再冲了，问冲到此为止' }, '；', { b: '只要有人冲，就不再要牌' }, '，由这个冲的人独打开局。有人冲时，', { b: '5 人及以内每人 5 分，超过 5 人每人 10 分' }, '。'],
-    [{ h: '没人冲才要牌' }, '：全场都不冲，才进入要牌。只能「不要」或「换牌并要牌」，没有直接要牌。换牌时与其他玩家互换 1 张非 K、不同点数的牌：', { b: '对方少掉被换走的牌，并多拿到你给出的那张' }, '。没人冲时，换牌几人就每人几分。', { b: '只有 1 人换牌要牌、其他人都不要时，要牌方直接获胜，不用出牌' }, '（此时 1 人换牌，每人 1 分：要牌方从其余每人收 1 分）。2 人或以上换牌要牌时，', { b: '最后一个换牌要牌的人独打' }, '；全场都不要时，由先叫的人独打。'],
+    [{ h: '没人冲才要牌' }, '：全场都不冲，才进入要牌。只能「不要」或「换牌并要牌」，没有直接要牌。换牌时与其他玩家互换 1 张非 K、不同点数的牌：', { b: '对方少掉被换走的牌，并多拿到你给出的那张' }, '。本局别人已经要过的那张牌，后面的人不能再要，但可以要同点数、不同花色的牌。没人冲时，换牌几人就每人几分。', { b: '只有 1 人换牌要牌、其他人都不要时，要牌方直接获胜，不用出牌' }, '（此时 1 人换牌，每人 1 分：要牌方从其余每人收 1 分）。2 人或以上换牌要牌时，', { b: '最后一个换牌要牌的人独打' }, '；全场都不要时，由先叫的人独打。'],
     [{ h: '积分' }, '：独打赢了，其余每人扣本局分数，独打把这些分收齐。独打输了，独打扣掉这么多份，其余每人得一份。5 人又有人冲时，独打赢收 20、输扣 20，其他人各扣或各得 5。分数记在登录账号上。'],
     [{ h: '出牌、顺子、连对、炸弹' }, '：单吃单、双吃双；', { b: '3张及以上连续点数算顺子' }, '（如 4-5-6、10-J-Q-K，K到顶，因无8故7与9不连）。', { b: '连对' }, '：每个点数正好 2 张，2 对起。可以出 ', { b: '99-1010-JJ' }, '、', { b: 'JJ-QQ' }, '、', { b: 'JJ-QQ-KK' }, '，也可以出 44-55、44-55-66、QQ-KK。9 与 10、10 与 J、J 与 Q、Q 与 K 都相连，只有 7 与 9 不连。同张数才互压。炸弹可压连对。', { b: '3张及以上同点数为炸弹' }, '，可炸任意更小炸弹、所有顺子、连对、单张与对子。'],
     [{ h: '提示' }, '：点一次选当前最小的可出牌，再点按从小到大切换下一手。手里有多门顺子时会在顺子之间轮换（先 4-5-6，再点到 J-Q-K）。跟牌时只提示压得过桌面的牌，同样从小到大。']
@@ -1465,6 +1481,7 @@ function createUI(canvas) {
 
   function drawToast(L) {
     if (!ui.toast || Date.now() >= ui.toastUntil) return;
+    if (ui.swapAnim && ui.screen === 'table') return; // 换牌动画期间飘字会盖住桌面中间的牌
     const size = 15;
     const lines = G.wrap(ui.toast, Math.min(L.w * 0.8, 520) - 44, size, 800);
     const tw = Math.max.apply(null, lines.map(l => G.measure(l, size, 800))) + 44;
@@ -1482,6 +1499,239 @@ function createUI(canvas) {
   }
 
   // ---------------- 入口 ----------------
+
+  // ---------------- 换牌动画：换出的牌背面朝上，要的牌正面朝上，两排对换后各自拿牌 ----------------
+  function drawCardBack(x, y, w, h, scaleX) {
+    const sx = scaleX == null ? 1 : Math.max(0.04, Math.abs(scaleX));
+    ctx.save();
+    ctx.translate(x + w / 2, y + h / 2);
+    ctx.scale(sx, 1);
+    ctx.translate(-w / 2, -h / 2);
+    const s = w / 44;
+    G.box(0, 0, w, h, 7 * s, {
+      bg: { lin: 148, stops: [[0, '#ffffff'], [0.55, '#f4f7fb'], [1, '#dfe7f0']] },
+      border: 'rgba(148,163,184,0.7)', bw: 1,
+      drops: [[1, '#cbd5e1'], [2, '#b3c0cf'], [3, '#94a3b8']],
+      shadow: [8 * s, 14 * s, 'rgba(0,0,0,0.5)'],
+      insetTop: '#ffffff'
+    });
+    const m = 3.5 * s;
+    G.box(m, m, w - m * 2, h - m * 2, 5 * s, {
+      bg: { lin: 150, stops: [[0, '#1e4f9a'], [0.5, '#1b3f80'], [1, '#122a5c']] },
+      border: 'rgba(253,224,71,0.75)', bw: Math.max(0.8, 1 * s)
+    });
+    // 斜纹
+    ctx.save();
+    G.rr(m + 1, m + 1, w - m * 2 - 2, h - m * 2 - 2, 4 * s);
+    ctx.clip();
+    ctx.strokeStyle = 'rgba(147,197,253,0.28)';
+    ctx.lineWidth = Math.max(0.6, 1 * s);
+    const step = 6 * s;
+    for (let d = -h; d < w + h; d += step) {
+      ctx.beginPath(); ctx.moveTo(d, 0); ctx.lineTo(d + h, h); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(d, h); ctx.lineTo(d + h, 0); ctx.stroke();
+    }
+    ctx.restore();
+    // 中间菱形
+    const cx = w / 2, cy = h / 2, dw = w * 0.2, dh = h * 0.17;
+    ctx.beginPath();
+    ctx.moveTo(cx, cy - dh); ctx.lineTo(cx + dw, cy); ctx.lineTo(cx, cy + dh); ctx.lineTo(cx - dw, cy); ctx.closePath();
+    ctx.fillStyle = '#facc15'; ctx.fill();
+    ctx.strokeStyle = 'rgba(255,255,255,0.8)'; ctx.lineWidth = Math.max(0.6, 0.8 * s); ctx.stroke();
+    ctx.restore();
+  }
+
+  function swapLabel(text, cx, y, gold) {
+    const size = 10;
+    const w = G.measure(text, size, 700) + 12, h = 15;
+    G.box(cx - w / 2, y, w, h, 7, {
+      bg: gold ? 'rgba(120,53,15,0.85)' : 'rgba(15,23,42,0.82)',
+      border: gold ? 'rgba(253,224,71,0.8)' : 'rgba(147,197,253,0.7)',
+      shadow: [2, 4, 'rgba(0,0,0,0.45)']
+    });
+    G.text(text, cx, y + h / 2 + 0.5, { size, weight: 700, color: gold ? '#fde68a' : '#dbeafe', align: 'center' });
+    return h;
+  }
+
+  const easeIO = t => (t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2);
+  const lerp = (a, b, t) => a + (b - a) * t;
+
+  // 飞行路线：带一点弧度
+  function flyPos(a, b, t, bend) {
+    const e = easeIO(t);
+    const x = lerp(a.x, b.x, e), y = lerp(a.y, b.y, e);
+    const dx = b.x - a.x, dy = b.y - a.y, len = Math.hypot(dx, dy) || 1;
+    const arc = Math.sin(Math.PI * e) * (bend || 0);
+    return { x: x - dy / len * arc, y: y + dx / len * arc };
+  }
+
+  function drawSwapAnim(L) {
+    const A = ui.swapAnim, G0 = ui.tableGeomInfo;
+    if (!A || !G0) return;
+    let t = Date.now() - A.start;
+    const T = A.T;
+    const mw = 44 * L.mini * 1.08, mh = 62 * L.mini * 1.08;
+    const cx = G0.cx, cy = G0.cy;
+    const gap = 8;
+    const labH = 15;
+    // 两排：上排给「换出」（背面），下排给「要的牌」（正面）；对换后上下互换
+    const rowTop = cy - mh - gap / 2 - 2;
+    const rowBot = cy + gap / 2 + 2;
+    const anchors = G0.anchors || {};
+    const takerAt = anchors[A.takerId] || { x: cx, y: cy + G0.ry };
+    const ownerAt = anchors[A.ownerId] || { x: cx, y: cy - G0.ry };
+    // 起点：人自己的牌从手牌里那张出发
+    let outStart = takerAt, inStart = ownerAt;
+    if (A.takerId === 0 && A.outStart) outStart = A.outStart;
+    if (A.ownerId === 0 && A.inStart) inStart = A.inStart;
+
+    const clamp01 = v => Math.max(0, Math.min(1, v));
+    // 每张牌的位置、横向缩放（翻面）、是否背面
+    function cardState(kind) {
+      // kind 'out'：背面牌，从换牌者 -> 上排 -> 下排 -> 被换走牌的人
+      // kind 'in'：正面牌，从原主人 -> 下排 -> 上排 -> 换牌者
+      const isOut = kind === 'out';
+      const start = isOut ? outStart : inStart;
+      const slotA = { x: cx, y: isOut ? rowTop : rowBot };
+      const slotB = { x: cx, y: isOut ? rowBot : rowTop };
+      const destId = isOut ? A.ownerId : A.takerId;
+      let dest = anchors[destId] || { x: cx, y: cy };
+      if (destId === 0 && A.recvStart && A.recvStart[kind]) dest = A.recvStart[kind];
+      let p, back = isOut, flip = 1, scale = 1;
+      if (t < T.flyIn) {
+        p = flyPos(start, slotA, clamp01(t / T.flyIn), isOut ? 14 : -14);
+        scale = lerp(0.8, 1, clamp01(t / T.flyIn));
+      } else if (t < T.swapStart) {
+        p = slotA;
+      } else if (t < T.swapEnd) {
+        const k = clamp01((t - T.swapStart) / (T.swapEnd - T.swapStart));
+        const e = easeIO(k);
+        // 两排交错：一排往左绕，一排往右绕
+        const side = isOut ? -1 : 1;
+        p = { x: cx + side * Math.sin(Math.PI * e) * (mw * 0.95), y: lerp(slotA.y, slotB.y, e) };
+        scale = 1 + Math.sin(Math.PI * e) * 0.08;
+      } else if (t < T.flyOut) {
+        p = slotB;
+      } else {
+        const k = clamp01((t - T.flyOut) / (T.end - T.flyOut));
+        p = flyPos(slotB, dest, k, isOut ? -12 : 12);
+        scale = lerp(1, destId === 0 ? 1.15 : 0.8, k);
+        // 背面牌飞进自己手里时，快到手上翻成正面（自己看得到）
+        if (isOut && destId === 0 && k > 0.7) {
+          const f = (k - 0.7) / 0.3;
+          flip = Math.abs(1 - 2 * f);
+          back = f < 0.5;
+        }
+        // 正面的要的牌飞向 AI（只显示张数）时，落到对方那里前翻成背面，不额外亮牌
+        if (!isOut && destId !== 0 && G0.viewMode !== 'OPEN' && k > 0.7) {
+          const f = (k - 0.7) / 0.3;
+          flip = Math.abs(1 - 2 * f);
+          back = f >= 0.5;
+        }
+      }
+      return { p, back, flip, scale, card: isOut ? A.outCard : A.inCard };
+    }
+
+    // 标题
+    let title = '';
+    const takerName = A.takerName, ownerName = A.ownerName;
+    if (t < T.swapStart) title = '🔄 ' + takerName + ' 换牌：换出的牌背面朝上，要的牌正面亮出';
+    else if (t < T.flyOut) title = '🔄 两张牌对换';
+    else title = '🔄 ' + ownerName + ' 拿到背面的牌，' + takerName + ' 拿到要的牌';
+
+    // 两张牌在整段动画里经过的范围：标题和排位标签都不能压到这里
+    const swept = [];
+    {
+      const savedT = t;
+      for (let tt = 0; tt <= T.end; tt += 40) {
+        t = tt;
+        ['out', 'in'].forEach(kind => {
+          const st = cardState(kind);
+          const w = mw * st.scale * 1.02 + 6, h = mh * st.scale + 6;
+          swept.push({ x: st.p.x - w / 2, y: st.p.y - h / 2, w, h });
+        });
+      }
+      t = savedT;
+    }
+    const blockers = swept.concat((G0.plates || []).map(r => ({ x: r.x - 2, y: r.y - 2, w: r.w + 4, h: r.h + 4 })));
+    const hits = (r) => blockers.some(o => rectsOverlap(r, o, 1));
+    const hitsSwept = (r) => swept.some(o => rectsOverlap(r, o, 1));
+    const labelW = (text) => G.measure(text, 10, 700) + 12;
+
+    const so = cardState('out'), si = cardState('in');
+    // 排位标签：只在两张牌停在中间两排时显示（飞入、对换、飞出时都不显示）
+    const resting = (t >= T.flyIn && t < T.swapStart) || (t >= T.swapEnd && t < T.flyOut);
+    if (resting) {
+      const swappedRows = t >= T.swapEnd;
+      const outY = swappedRows ? rowBot : rowTop;
+      const inY = swappedRows ? rowTop : rowBot;
+      const lw1 = labelW('换出（背面）'), lw2 = labelW('要的牌');
+      const lw = Math.max(lw1, lw2);
+      // 先放左边，左边会碰到牌或名牌就放右边；再不行就不显示
+      const sides = [-1, 1];
+      let side = 0;
+      for (const sd of sides) {
+        const x = sd < 0 ? cx - mw / 2 - 6 - lw : cx + mw / 2 + 6;
+        const r1 = { x, y: outY + mh / 2 - labH / 2, w: lw, h: labH };
+        const r2 = { x, y: inY + mh / 2 - labH / 2, w: lw, h: labH };
+        // 标签只在牌停着时显示，只看此刻的牌和名牌
+        const now = [so, si].map(st => ({ x: st.p.x - mw * st.scale / 2 - 3, y: st.p.y - mh * st.scale / 2 - 3, w: mw * st.scale + 6, h: mh * st.scale + 6 }));
+        const plates = (G0.plates || []).map(q => ({ x: q.x - 2, y: q.y - 2, w: q.w + 4, h: q.h + 4 }));
+        const bad = (r) => now.concat(plates).some(o => rectsOverlap(r, o, 1));
+        if (!bad(r1) && !bad(r2) && x >= L.ins.l + 2 && x + lw <= L.w - L.ins.r - 2) { side = sd; break; }
+      }
+      if (side) {
+        const lx = (w) => side < 0 ? cx - mw / 2 - 6 - lw + (lw - w) / 2 : cx + mw / 2 + 6 + (lw - w) / 2;
+        swapLabel('换出（背面）', lx(lw1) + lw1 / 2, outY + mh / 2 - labH / 2, false);
+        swapLabel('要的牌', lx(lw2) + lw2 / 2, inY + mh / 2 - labH / 2, true);
+      }
+    }
+
+    // 标题：放在牌不会经过、也不压名牌的位置。优先紧贴顶部信息条下方，其次桌面下方两侧
+    {
+      const tw = labelW(title);
+      const top0 = G0.areaTop + 3;
+      const feltB = G0.feltBottom || (cy + G0.ry);
+      const hintTop = G0.hintTop || L.h;
+      const cands = [];
+      for (let y = top0; y <= top0 + 60; y += 3) cands.push({ x: cx - tw / 2, y });
+      const lowY0 = feltB + 4;
+      for (let y = lowY0; y + labH <= hintTop - 2 && y <= lowY0 + 40; y += 3) {
+        cands.push({ x: cx - tw / 2, y });
+        cands.push({ x: L.ins.l + 6, y });
+        cands.push({ x: L.w - L.ins.r - 6 - tw, y });
+      }
+      for (let y = top0; y <= top0 + 60; y += 3) {
+        cands.push({ x: L.ins.l + 6, y });
+        cands.push({ x: L.w - L.ins.r - 6 - tw, y });
+      }
+      let placed = null;
+      for (const c of cands) {
+        const r = { x: c.x, y: c.y, w: tw, h: labH };
+        if (r.x < L.ins.l + 2 || r.x + r.w > L.w - L.ins.r - 2) continue;
+        if (!hits(r)) { placed = c; break; }
+      }
+      if (placed) swapLabel(title, placed.x + tw / 2, placed.y, true);
+      // 找不到不压牌的位置就不画标题，宁可不显示也不盖住牌
+    }
+
+    const draw = (st) => {
+      const w = mw * st.scale, h = mh * st.scale;
+      const x = st.p.x - w / 2, y = st.p.y - h / 2;
+      if (st.back) drawCardBack(x, y, w, h, st.flip);
+      else {
+        ctx.save();
+        ctx.translate(st.p.x, st.p.y);
+        ctx.scale(Math.max(0.04, st.flip) * st.scale, st.scale);
+        drawMiniCard(st.card, -mw / 2, -mh / 2, mw, mh, 0, true);
+        ctx.restore();
+      }
+    };
+    // 对换时，往下走的那张画在上面
+    if (t >= T.swapStart && t < T.swapEnd) { draw(si); draw(so); }
+    else { draw(so); draw(si); }
+  }
+
   function render(payload) {
     clearHits();
     payload = payload || {};

@@ -375,6 +375,7 @@ class Handler(BaseHTTPRequestHandler):
             self.send_json(400, {'error': '请求格式不对'})
             return
         routes = {
+            '/api/nickname': self.handle_nickname,
             '/api/wxlogin': self.handle_wxlogin,
             '/api/register': self.handle_register,
             '/api/login': self.handle_login,
@@ -471,6 +472,30 @@ class Handler(BaseHTTPRequestHandler):
         token = new_session(cur, row['id'])
         conn.commit()
         self.send_json(200, public_user(row, token), cookie=token)
+
+    def handle_nickname(self, conn, cur, data):
+        row = find_session_user(cur, request_token(self))
+        if not row:
+            self.send_json(401, {'error': '还没登录'})
+            return
+        name = data.get('name', '')
+        if not isinstance(name, str):
+            name = ''
+        name = ''.join(ch for ch in name.strip() if ord(ch) >= 32 and ch not in '<>&')
+        source = str(data.get('source', '') or '')
+        if source == 'wechat':
+            # 微信昵称长度不受 2 到 12 个字限制，过长截断；拿不到时保留原来的名字
+            name = name[:16]
+            if not name or name == '微信用户':
+                self.send_json(200, public_user(row))
+                return
+        elif not valid_name(name):
+            self.send_json(400, {'error': '名字用 2 到 12 个字'})
+            return
+        cur.execute('UPDATE users SET nickname = %s WHERE id = %s', (name, row['id']))
+        conn.commit()
+        cur.execute('SELECT * FROM users WHERE id = %s', (row['id'],))
+        self.send_json(200, public_user(cur.fetchone()))
 
     def handle_logout(self, conn, cur, data):
         token = request_token(self)

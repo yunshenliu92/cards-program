@@ -47,6 +47,7 @@
       selectedCardIds: new Set(),
       swapOutCardId: null,
       swapInCardId: null,
+      wantedCardIds: [],        // 本局已被要走（换入）的牌 id；这些牌后面的人不能再要
       turnTimer: null,
       hintSig: '',
       hintCursor: 0,
@@ -138,6 +139,9 @@ const CHAR3D_LOOKS = [
 
     function startNewRound(resetAll = false) {
       clearTimeout(state.turnTimer);
+      // 上一局若还有换牌动画没播完，作废它，回调不再推进叫牌
+      state.swapSeq = (state.swapSeq || 0) + 1;
+      state.swapPending = false;
       if (state.playerCount === 7) {
         return;
       }
@@ -203,6 +207,7 @@ const CHAR3D_LOOKS = [
       state.scorePosted = false;
       state.bidTurnIndex = 0;
       state.lastBidderId = null;
+      state.wantedCardIds = []; // 新一局重新计算已被要过的牌
       state.soloPlayerId = null;
       state.lastPlay = null;
       state.passCount = 0;
@@ -334,8 +339,10 @@ const CHAR3D_LOOKS = [
       const bombs = Object.values(counts).filter(n => n >= 3).length;
       const wants = (highCards + bombs * 2 >= 4) || (state.lastBidderId === null && ai.id === (state.firstCallerId + state.playerCount - 1) % state.playerCount && Math.random() > 0.35);
 
+      if (state.phase !== 'BIDDING' || state.swapPending) return;
       let swapped = false;
       let swapNote = '';
+      let swapInfo = null;
       if (wants) {
         const nonK = ai.hand.filter(c => c.rank !== 'K');
         if (nonK.length > 0) {
@@ -344,10 +351,13 @@ const CHAR3D_LOOKS = [
           if (validIns.length > 0) {
             const pick = validIns[0];
             const owner = state.players.find(p => p.id === pick.ownerId);
+            const before = snapshotHands();
             if (exchangeOneCard(ai, outCard, owner, pick.card)) {
               swapped = true;
               const who = owner.isHuman ? '你' : shortPlayerName(owner);
-              swapNote = `用 ${outCard.suitSymbol}${outCard.rank} 换走${who}的 ${pick.card.suitSymbol}${pick.card.rank}`;
+              // 换出的牌背面朝上，不公开是哪张；要的牌正面亮出，可以写出来
+              swapNote = `换走${who}的 ${pick.card.suitSymbol}${pick.card.rank}`;
+              swapInfo = { takerId: ai.id, ownerId: owner.id, outCard, inCard: pick.card, before, after: snapshotHands() };
             }
           }
         }
@@ -364,11 +374,14 @@ const CHAR3D_LOOKS = [
         showToast(`${ai.name}：不要`, 1000);
       }
 
+      // 换了牌：等换牌动画播完再轮到下一位
+      if (swapped && swapInfo) { deferAfterSwap(swapInfo); return; }
       state.bidTurnIndex += 1;
       processBiddingTurn();
     }
 
     function playerBidPass() {
+      if (state.swapPending) return;
       const me = state.players[0];
       me.bidStatus = 'PASS';
       state.selectedCardIds.clear();
@@ -388,6 +401,8 @@ const CHAR3D_LOOKS = [
           if (c.rank === 'K') return;
           if (c.rank === outCard.rank) return;
           if (ownedIds.has(c.id)) return;
+          // 本局别人已经要过的那张牌，后面不能再要；同点数不同花色仍可要
+          if ((state.wantedCardIds || []).includes(c.id)) return;
           result.push({ card: c, ownerId: p.id });
         });
       });
@@ -398,17 +413,49 @@ const CHAR3D_LOOKS = [
       if (!taker || !owner || !outCard || !inCard || taker.id === owner.id) return false;
       if (!taker.hand.some(c => c.id === outCard.id)) return false;
       if (!owner.hand.some(c => c.id === inCard.id)) return false;
+      if ((state.wantedCardIds || []).includes(inCard.id)) return false;
       taker.hand = sortCards(taker.hand.filter(c => c.id !== outCard.id).concat(inCard));
       owner.hand = sortCards(owner.hand.filter(c => c.id !== inCard.id).concat(outCard));
       taker.hasSwapped = true;
+      // 记下被要走的那张（正面亮出的要的牌）；换出的背面牌不记
+      if (!state.wantedCardIds) state.wantedCardIds = [];
+      state.wantedCardIds.push(inCard.id);
       state.selectedCardIds.delete(outCard.id);
       state.selectedCardIds.delete(inCard.id);
       return true;
     }
 
+    function snapshotHands() {
+      const m = {};
+      state.players.forEach(p => { m[p.id] = p.hand.slice(); });
+      return m;
+    }
+
+    // 换牌后先让界面播换牌动画，动画结束（或没有动画界面时立刻）再推进叫牌
+    function deferAfterSwap(info) {
+      const seq = state.swapSeq || 0;
+      const key = state.roundKey;
+      let done = false;
+      const cont = () => {
+        if (done) return;
+        done = true;
+        if ((state.swapSeq || 0) !== seq || state.roundKey !== key || !state.players.length) return;
+        state.swapPending = false;
+        state.bidTurnIndex += 1;
+        processBiddingTurn();
+      };
+      if (hooks.swapAnim) {
+        state.swapPending = true;
+        hooks.swapAnim(info, cont);
+      } else {
+        cont();
+      }
+    }
+
     // 换牌弹窗由界面层画；这里只保留确认换牌的规则（不能换 K、不能换同点数）
     function confirmSwapCard(outId, inId) {
       const me = state.players[0];
+      if (state.swapPending) return false;
       if (state.phase !== 'BIDDING' || state.anyoneCharged || getCurrentBidder().id !== 0) return false;
       const outCard = me.hand.find(c => c.id === outId);
       let owner = null;
@@ -420,13 +467,14 @@ const CHAR3D_LOOKS = [
       });
       if (!outCard || !inCard || !owner) return false;
       if (outCard.rank === 'K' || inCard.rank === 'K' || inCard.rank === outCard.rank) return false;
+      if ((state.wantedCardIds || []).includes(inCard.id)) return false;
+      const before = snapshotHands();
       if (!exchangeOneCard(me, outCard, owner, inCard)) return false;
       me.bidStatus = 'WANT';
       state.lastBidderId = 0;
       state.selectedCardIds.clear();
-      showToast('已用 ' + outCard.suitSymbol + outCard.rank + ' 换到' + shortPlayerName(owner) + '的 ' + inCard.suitSymbol + inCard.rank + '，对方拿到你的牌', 2200);
-      state.bidTurnIndex += 1;
-      processBiddingTurn();
+      showToast('已换到' + shortPlayerName(owner) + '的 ' + inCard.suitSymbol + inCard.rank + '，对方拿到你换出的牌（背面朝上）', 2200);
+      deferAfterSwap({ takerId: 0, ownerId: owner.id, outCard, inCard, before, after: snapshotHands() });
       return true;
     }
 
