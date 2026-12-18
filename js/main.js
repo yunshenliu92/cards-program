@@ -1,5 +1,5 @@
 const { API_BASE } = require('./config');
-const { api, clearCookie } = require('./api');
+const { api, wxLogin, clearCookie, hasSession } = require('./api');
 const kbao = require('./kbao');
 const ddzMod = require('./ddz');
 const { createUI } = require('./ui');
@@ -375,52 +375,27 @@ function boot() {
     });
   }
 
-  // ---------------- 输入 ----------------
-  function askText(title, placeholder, password) {
-    return new Promise(resolve => {
-      try {
-        wx.showModal({
-          title: title,
-          editable: true,
-          placeholderText: placeholder || '',
-          success(res) {
-            if (res.confirm) resolve(res.content || '');
-            else resolve(null);
-          },
-          fail() {
-            let buf = '';
-            const onInput = function (e) { buf = (e && e.value) || ''; };
-            const onConfirm = function (e) {
-              wx.offKeyboardInput(onInput);
-              wx.offKeyboardConfirm(onConfirm);
-              wx.hideKeyboard();
-              resolve((e && e.value) || buf || '');
-            };
-            wx.onKeyboardInput(onInput);
-            wx.onKeyboardConfirm(onConfirm);
-            wx.showKeyboard({ defaultValue: '', maxLength: password ? 32 : 12, multiple: false, confirmHold: false, confirmType: 'done' });
-          }
-        });
-      } catch (e) {
-        resolve(null);
-      }
-    });
-  }
-
-  async function doAuth() {
+  // ---------------- 微信登录 ----------------
+  // 微信登录：wx.login 拿 code，交给服务端换成 openid，同一个微信号永远是同一个账号
+  let wxLogging = false;
+  async function doWxLogin(manual) {
+    if (wxLogging) return;
+    wxLogging = true;
+    ui.authBusy = true;
     ui.authError = '';
-    const name = (ui.authName || '').trim();
-    const pass = ui.authPass || '';
-    if (name.length < 2 || name.length > 12) { ui.authError = '名字用 2 到 12 个字'; paint(); return; }
-    if (pass.length < 4) { ui.authError = '密码至少 4 位'; paint(); return; }
+    if (manual) paint();
     try {
-      const path = ui.authMode === 'register' ? '/api/register' : '/api/login';
-      const data = await api(path, { name: name, password: pass });
+      const data = await wxLogin();
       onLoggedIn(data);
-      afterLoginOrientation();
+      if (manual) afterLoginOrientation();
     } catch (err) {
-      ui.authError = err.message || '登录失败';
+      ui.authError = err.message || '微信登录失败';
+      ui.screen = 'auth';
       paint();
+    } finally {
+      wxLogging = false;
+      ui.authBusy = false;
+      if (ui.screen === 'auth') paint();
     }
   }
 
@@ -473,16 +448,6 @@ function boot() {
   async function onTap(hit) {
     if (!hit) return;
     if (hit.type === 'zone') {
-      if (hit.id === 'authName') {
-        const v = await askText('名字', '2 到 12 个字');
-        if (v != null) { ui.authName = v.trim(); paint(); }
-        return;
-      }
-      if (hit.id === 'authPass') {
-        const v = await askText('密码', '至少 4 位', true);
-        if (v != null) { ui.authPass = v; paint(); }
-        return;
-      }
       if (hit.id.indexOf('swapOut_') === 0) { ui.swapOutId = hit.id.slice(8); ui.swapInId = null; paint(); return; }
       if (hit.id.indexOf('swapIn_') === 0) { ui.swapInId = hit.id.slice(7); paint(); return; }
       return;
@@ -500,13 +465,7 @@ function boot() {
     if (hit.type !== 'btn') return;
     const id = hit.id;
 
-    if (id === 'authSubmit') return doAuth();
-    if (id === 'authToggle') {
-      ui.authMode = ui.authMode === 'login' ? 'register' : 'login';
-      ui.authError = '';
-      paint();
-      return;
-    }
+    if (id === 'wxLogin') return doWxLogin(true);
     if (id === 'logout') {
       api('/api/logout', {}).catch(function () {});
       clearCookie();
@@ -515,7 +474,7 @@ function boot() {
       kbao.state.players = [];
       ui.authName = '';
       ui.points = 0;
-      ui.authPass = '';
+      ui.authError = '';
       ui.result = null;
       ui.screen = 'auth';
       paint();
@@ -621,13 +580,28 @@ function boot() {
   });
   wx.onTouchEnd(function () { slideVisited = null; rulesDrag = null; });
 
-  // 自动登录
+  // 自动登录：先用本地会话问 /api/me；没有或失效就直接微信登录，成功自动进大厅，失败停在微信登录页
   ui.screen = 'boot';
   paint();
-  api('/api/me').then(onLoggedIn).catch(() => {
-    ui.screen = 'auth';
-    paint();
-  });
+  (async function autoLogin() {
+    if (hasSession()) {
+      try {
+        const me = await api('/api/me');
+        onLoggedIn(me);
+        return;
+      } catch (err) {
+        if (err.statusCode !== 401) {
+          // 连不上服务 / 服务出错：不急着重新登录，显示原因让用户重试
+          ui.authError = err.message || '连不上服务';
+          ui.screen = 'auth';
+          paint();
+          return;
+        }
+        clearCookie();
+      }
+    }
+    await doWxLogin(false);
+  })();
 
   // 飘字到时自动消失
   setInterval(function () {

@@ -1,0 +1,14 @@
+{
+  "host": "0.0.0.0",
+  "port": 18770,
+  "db_host": "yisurds-6ae965bb9a6e50.rds.ysydb1.com",
+  "db_port": 3306,
+  "db_user": "这里填控制台「账号管理」里显示的外网连接账号",
+  "db_password": "",
+  "db_name": "joygather",
+  "wx_appid": "wxaba33a8beb90431e",
+  "wx_secret": "",
+  "dev_login": false,
+  "session_days": 30,
+  "static_dir": ""
+}

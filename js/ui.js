@@ -15,9 +15,8 @@ function createUI(canvas) {
 
   const ui = {
     screen: 'boot', // boot|auth|lobby|count|table|swap|result|rules
-    authMode: 'login',
+    authBusy: false,
     authName: '',
-    authPass: '',
     authError: '',
     points: 0,
     pendingCount: 4,
@@ -1063,12 +1062,13 @@ function createUI(canvas) {
   function drawAuth(L) {
     drawBackdropTable(L);
     const tight = L.h < 560;
-    const inputH = tight ? 36 : 39;
-    const btnH = tight ? 40 : 48;
+    const btnH = tight ? 44 : 48;
     const pad = 18;
     const cw = Math.min(L.land ? 440 : 400, L.w - 32);
-    const subLines = G.wrap('用这个服务登录。同一个网址在手机、微信、企业微信里是同一个账号，积分也记在账号上。', cw - pad * 2, 13);
-    const h = pad + 25 + 10 + subLines.length * 20 + 22 + inputH + 10 + inputH + 8 + 20 + btnH + 10 + btnH + pad;
+    const subLines = G.wrap('用微信登录，每个微信号自动对应一个游戏账号，积分会一直保存。', cw - pad * 2, 13);
+    const errLines = ui.authError ? G.wrap(ui.authError, cw - pad * 2, 12).slice(0, 3) : [];
+    const errH = Math.max(1, errLines.length) * 18 + 6;
+    const h = pad + 25 + 10 + subLines.length * 20 + 26 + btnH + 6 + errH + 22 + pad;
     const f = modalFrame(L, cw, h, { top: !L.land });
     modalCard(f.x, f.y, f.w, f.h);
     let y = f.y + pad;
@@ -1076,25 +1076,13 @@ function createUI(canvas) {
     modalTitle('泰和K包', f.x + f.w / 2, y + 12);
     y += 25 + 10;
     subLines.forEach((ln, i) => G.text(ln, f.x + f.w / 2, y + 10 + i * 20, { size: 13, color: '#d1fae5', align: 'center' }));
-    y += subLines.length * 20 + 22;
-    const field = (id, val, ph, yy, pass) => {
-      G.box(ix, yy, iw, inputH, 12, {
-        bg: { lin: 180, stops: [[0, 'rgba(0,0,0,0.42)'], [1, 'rgba(0,0,0,0.22)']] },
-        border: 'rgba(255,255,255,0.22)', insetShadow: [2, 5, 'rgba(0,0,0,0.55)']
-      });
-      const show = val ? (pass ? '•'.repeat(Math.min(val.length, 24)) : val) : ph;
-      G.text(show, ix + 12, yy + inputH / 2 + 0.5, { size: 15, color: val ? '#ffffff' : 'rgba(226,232,240,0.5)', maxW: iw - 24 });
-      ui.hitZones.push({ id, x: ix, y: yy, w: iw, h: inputH });
-    };
-    field('authName', ui.authName, '名字', y, false);
-    y += inputH + 10;
-    field('authPass', ui.authPass, '密码', y, true);
-    y += inputH + 8;
-    if (ui.authError) G.text(ui.authError, ix, y + 10, { size: 12, color: '#fecaca', maxW: iw });
-    y += 20;
-    button('authSubmit', ui.authMode === 'register' ? '注册并进入' : '登录', ix, y, iw, btnH - 4, 'gold', { size: 13 });
-    y += btnH + 10;
-    button('authToggle', ui.authMode === 'register' ? '已有账号，去登录' : '没有账号，去注册', ix, y, iw, btnH - 4, 'secondary', { size: 15 });
+    y += subLines.length * 20 + 26;
+    const label = ui.authBusy ? '正在登录…' : (ui.authError ? '重新微信登录' : '微信登录');
+    button('wxLogin', label, ix, y, iw, btnH - 4, 'gold', { size: 16, disabled: !!ui.authBusy });
+    y += btnH + 6;
+    errLines.forEach((ln, i) => G.text(ln, f.x + f.w / 2, y + 9 + i * 18, { size: 12, color: '#fecaca', align: 'center', maxW: iw }));
+    y += errH;
+    G.text('无需输入账号密码', f.x + f.w / 2, y + 8, { size: 12, color: 'rgba(209,250,229,0.6)', align: 'center' });
   }
 
   // ---------------- 大厅 ----------------

@@ -1,0 +1,16 @@
+# 部署示例（阿里云 ECS /data/cards-game/server/）
+#   cp .env.example .env && 编辑 .env 填数据库账号、密码、WX_SECRET
+#   docker compose up -d --build
+services:
+  cards-game-server:
+    build: .
+    image: cards-game-server:latest
+    container_name: cards-game-server
+    restart: unless-stopped
+    env_file:
+      - .env
+    ports:
+      - "18770:18770"
+    # 也可以不用 .env，改为挂载配置文件：
+    # volumes:
+    #   - ./config.json:/app/config.json:ro

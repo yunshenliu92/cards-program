@@ -1,0 +1,14 @@
+{
+  "admin": {
+    "salt": "624887def6165f6b8fcdcf163b682128",
+    "hash": "c2277add18d14e08eadec5361837fbd3d25154e5d90db117dfbedd83437a5245",
+    "points": 57,
+    "lastRound": ""
+  },
+  "cloud": {
+    "salt": "b33ea35775aa41eebd19fb9b41ffe37f",
+    "hash": "ea85b350642f71a1e8093558491aab73ce04d4a4527cf9e32b6da1307747801c",
+    "points": 0,
+    "lastRound": ""
+  }
+}
