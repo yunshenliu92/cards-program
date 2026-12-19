@@ -6,6 +6,6 @@
  * server.py 绑定 0.0.0.0:18770，两边同一网段时一般都能通。
  * 换机器或 IP 变了，只改下面这一行。
  */
-const API_BASE = 'http://192.168.0.139:18770';
+const API_BASE = 'http://47.119.117.159:18770';
 
 module.exports = { API_BASE };
